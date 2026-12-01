@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
+    "coverage": "node tools/coverage/run.mjs",
     "preview": "vite preview --host 127.0.0.1"
   },
   "devDependencies": {
