@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {Game} from '../../src/engine.ts';
 test('the actual firing controls cancel on focus loss and restore a saved range match',async()=>{
  const nodes=new Map(), win=new Map(), doc=new Map(), weapons=[], storage=new Map();
  const grad={addColorStop(){}};let blast=0,terrainWrites=0;const stroked=[];
@@ -74,4 +75,38 @@ test('the actual firing controls cancel on focus loss and restore a saved range 
  $('blink-x').value='480';$('blink-x').oninput();frame(now+=50);
  assert.equal($('blink-x').value,'480');
  assert.ok(stroked.some(c=>c==='#b7f3c2'||c==='#f18989'),'blink destination has a visual validity marker');
+
+ // UI hotseat: blink spends one charge through the actual battlefield click.
+ $('mode').value='hotseat';$('map').value='0';$('new').click();
+ const reference=new Game(42,0,'hotseat');
+ const destination=Array.from({length:91},(_,i)=>20+i*10).find(x=>Math.abs(x-reference.captain.x)>80&&reference.teleportLanding(x));
+ assert.ok(destination);
+ tele.click();$('game').onclick({clientX:destination});
+ assert.equal(fire.disabled,true);
+ $('save').click();
+ const blinked=Game.load(storage.get('burrow-brigade-v1'));
+ assert.equal(blinked.captain.x,destination);
+ assert.equal(blinked.teleports[0],0);
+ assert.equal(blinked.phase,'settle');
+ const persisted=storage.get('burrow-brigade-v1');
+ const store=localStorage.setItem;
+ localStorage.setItem=()=>{throw new Error('quota unavailable');};
+ $('save').click();
+ assert.match($('notice').textContent,/Storage unavailable.*match continues/);
+ assert.equal(storage.get('burrow-brigade-v1'),persisted);
+ localStorage.setItem=store;
+
+ $('mode').value='range';$('new').click();
+ $('angle').value='35';$('angle').oninput();assert.equal($('angle').value,'35');
+ send('keydown',']');frame(now+=200);assert.equal($('angle').value,'37');
+ send('keydown','[');frame(now+=200);assert.equal($('angle').value,'35');
+ send('keydown',' ', $('angle'));assert.equal(fire.attrs['aria-pressed'],'false');
+ send('keydown','Escape',$('angle'));
+ assert.equal($('overlay').hidden,false);assert.match($('overlay').html,/Garden intermission/);
+ $('resume').onclick();assert.equal($('overlay').hidden,true);
+ fire.onpointerdown(pointer(9));
+ fire.onlostpointercapture(pointer(9));
+ assert.equal(fire.attrs['aria-pressed'],'false');
+ send('keydown','Enter',fire);assert.equal(fire.attrs['aria-pressed'],'true');
+ send('keydown','Enter',fire);assert.equal(fire.attrs['aria-pressed'],'false');
 });
