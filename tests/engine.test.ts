@@ -231,3 +231,78 @@ test("a pod hitting a creature explodes and damages it in the live game", () => 
   assert.equal(g.projectile, null);
   assert.ok(target.hp < 100);
 });
+
+test("movement and jump respect a human's turn, pause, and map collisions", () => {
+  const game = new Game(42, 0, "ai");
+  game.configure({ power: 1000 });
+  assert.equal(game.power, 100);
+  game.configure({ power: -1 });
+  assert.equal(game.power, 10);
+
+  game.move(-1);
+  assert.equal(game.direction, -1);
+  assert.equal(game.captain.vx, -68);
+  game.captain.grounded = true;
+  game.jump();
+  assert.equal(game.captain.vy, -145);
+  assert.equal(game.captain.grounded, false);
+  game.captain.vy = -60;
+  game.jump();
+  assert.equal(game.captain.vy, -60, "an airborne critter cannot jump again");
+
+  game.setPaused(true);
+  game.captain.grounded = true;
+  game.move(1);
+  game.jump();
+  assert.equal(game.direction, -1);
+  assert.equal(game.captain.vy, -60);
+  game.setPaused(false);
+  game.phase = "settle";
+  game.move(1);
+  game.jump();
+  assert.equal(game.direction, -1);
+  assert.equal(game.captain.vy, -60);
+  game.next();
+  assert.equal(game.human, false);
+  game.captain.grounded = true;
+  const before = { ...game.captain };
+  game.move(1);
+  game.jump();
+  assert.deepEqual(game.captain, before, "input does not move the CPU captain");
+
+  const terrain = game.terrain;
+  terrain.cells.fill(0);
+  assert.equal(terrain.surface(100), 540);
+  terrain.cells[44 * 480 + 50] = 1;
+  const critter = { ...game.captain, x: 100, y: 100, vx: 0, vy: -120, hp: 20 };
+  game.settleUnit(critter);
+  assert.equal(critter.y, 100);
+  assert.equal(critter.vy, 0, "ceiling collision clears upward velocity");
+});
+
+test("range turns stay on the same team and malformed visual effects cannot be restored", () => {
+  const game = new Game(42, 0, "range");
+  const before = game.active;
+  game.next();
+  assert.equal(game.team, 0);
+  assert.notEqual(game.active, before);
+  const blank = game.save();
+  for (const blastVisual of [
+    { x: 20, y: 80, r: 101, life: 0.1 },
+    { x: 20, y: 80, r: 10, life: -0.1 },
+    { x: 20, y: 80, r: 10, life: 1.1 },
+  ]) {
+    const saved = JSON.parse(blank);
+    saved.state.blastVisual = blastVisual;
+    assert.throws(() => Game.load(JSON.stringify(saved)), /Invalid save/);
+  }
+  const invalidDirection = JSON.parse(blank);
+  invalidDirection.state.direction = 0;
+  assert.throws(() => Game.load(JSON.stringify(invalidDirection)), /Invalid save/);
+  assert.equal(Game.load(blank).team, 0);
+  for (const unit of game.units) if (unit.team === 0) unit.hp = 0;
+  const active = game.active;
+  game.next();
+  assert.equal(game.active, active, "empty practice team does not select an undefined captain");
+  assert.equal(game.team, 0);
+});
