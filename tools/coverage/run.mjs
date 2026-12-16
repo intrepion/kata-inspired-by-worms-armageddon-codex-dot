@@ -85,6 +85,7 @@ if (out) {
       map.merge(raw);
     }
     if (observed.size !== files.length) throw new Error('Missing authored runtime observations.');
+    if (process.env.BURROW_BRIGADE_COVERAGE_JSON) fs.writeFileSync(process.env.BURROW_BRIGADE_COVERAGE_JSON, JSON.stringify(map));
     for (const kind of ['lines', 'branches']) {
       const { covered, total } = map.getCoverageSummary()[kind];
       console.log(`First-party app ${kind}: ${covered}/${total} (${(100 * covered / total).toFixed(2)}%)`);

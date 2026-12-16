@@ -31,7 +31,7 @@ test('the actual firing controls cancel on focus loss and restore a saved range 
  $('mode').value='range';$('map').value='1';$('new').click();
  assert.equal($('maptag').textContent,'THE SALAD BOWL');
  assert.match(weapons.find(x=>x.dataset.weapon==='bomb').small.textContent,/∞/);
- const send=(kind,key,target=$('game'))=>win.get(kind)({key,target,preventDefault(){}});
+ const send=(kind,key,target=$('game'),repeat=false)=>win.get(kind)({key,target,repeat,preventDefault(){}});
  send('keydown',' ');assert.equal($('fire').attrs['aria-pressed'],'true');
  let now=performance.now();for(let i=0;i<12;i++)frame(now+=50);
  assert.ok(Number.parseInt($('powervalue').textContent)>10);
@@ -109,4 +109,94 @@ test('the actual firing controls cancel on focus loss and restore a saved range 
  assert.equal(fire.attrs['aria-pressed'],'false');
  send('keydown','Enter',fire);assert.equal(fire.attrs['aria-pressed'],'true');
  send('keydown','Enter',fire);assert.equal(fire.attrs['aria-pressed'],'false');
+
+
+ // Sound, native button activation, motion holds and restart all use the actual UI handlers.
+ const sounds=[];
+ globalThis.AudioContext=class{
+  currentTime=0;destination={};
+  resume(){return Promise.resolve();}
+  createOscillator(){return {frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},start(){sounds.push('start');},stop(){}};}
+  createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+ };
+ $('sound').click();assert.equal($('sound').textContent,'Sound on');
+ assert.equal($('sound').attrs['aria-pressed'],'true');assert.equal(sounds.length,1);
+ $('new').click();
+ fire.onclick({detail:1});assert.equal(fire.attrs['aria-pressed'],'false');
+ fire.click();assert.equal(fire.attrs['aria-pressed'],'true');
+ fire.onlostpointercapture(pointer(17));assert.equal(fire.attrs['aria-pressed'],'true');
+ fire.click();assert.equal(fire.attrs['aria-pressed'],'false');
+ assert.equal(sounds.length,2,'assistive activation fires exactly once');
+ $('sound').click();assert.equal($('sound').textContent,'Sound off');
+ assert.equal($('sound').attrs['aria-pressed'],'false');assert.equal(sounds.length,2);
+
+ const readGame=()=>{$('save').click();return Game.load(storage.get('burrow-brigade-v1'));};
+ const initial=new Game(42,0,'range');
+ $('map').value='0';$('new').click();
+ for(let i=0;i<4;i++)frame(now+=50);
+ const x=readGame().captain.x;
+ send('keydown','ArrowRight');for(let i=0;i<4;i++)frame(now+=50);send('keyup','ArrowRight');
+ assert.ok(readGame().captain.x>x);
+ const right=readGame().captain.x;
+ send('keydown','ArrowLeft');for(let i=0;i<5;i++)frame(now+=50);send('keyup','ArrowLeft');
+ assert.ok(readGame().captain.x<right);
+ $('left').click();assert.equal(readGame().direction,-1);
+ $('right').click();assert.equal(readGame().direction,1);
+ $('jump').click();assert.ok(readGame().captain.vy<0);
+ send('keydown','ArrowUp');send('keydown','ArrowUp',$('game'),true);
+ send('keydown','3');frame(now+=170);assert.match(fire.html,/Fire glove/);
+ send('keydown','2');frame(now+=170);assert.equal(readGame().weapon,'bomb');
+ send('keydown','1');frame(now+=170);assert.equal(readGame().weapon,'pod');
+ $('game').onclick({clientX:200});assert.equal(readGame().phase,'aim');
+ send('keydown',' ',$('game'),true);assert.equal(fire.attrs['aria-pressed'],'false');
+ document.hidden=false;doc.get('visibilitychange')();assert.equal($('pause').textContent,'Pause');
+
+ for(const winner of [0,1,null]){
+  const game=new Game(42,0,'hotseat');
+  for(const unit of game.units)if(unit.team!==winner)unit.hp=0;
+  assert.equal(game.result(),true);
+  game.wind=-9;
+  storage.set('burrow-brigade-v1',game.save());$('load').click();
+  assert.match($('turn').html,/GARDEN CLOSED.*Wind ← 9/);
+  const title=winner===0?/Marmalade takes the patch/:winner===1?/Nightshade takes the patch/:/Mutually composted/;
+  assert.match($('overlay').html,title);
+  frame(now+=170);
+  $('rematch').click();assert.equal($('overlay').hidden,true);
+ }
+ const cpu=new Game(42,0,'ai');cpu.next();assert.equal(cpu.human,false);
+ storage.set('burrow-brigade-v1',cpu.save());$('load').click();
+ assert.equal(fire.disabled,true);
+ send('keydown','3');assert.equal(readGame().weapon,'pod');
+
+ const blinker=new Game(42,0,'range');
+ blinker.terrain.cells.fill(0);blinker.weapon='teleport';blinker.destinationX=480;
+ storage.set('burrow-brigade-v1',blinker.save());$('load').click();frame(now+=170);
+ assert.ok(stroked.includes('#f18989'),'invalid blink destination is marked');
+ const destination2=Array.from({length:91},(_,i)=>20+i*10).find(x=>Math.abs(x-initial.captain.x)>80&&initial.teleportLanding(x));
+ assert.ok(destination2);
+ initial.weapon='teleport';initial.destinationX=destination2;
+ storage.set('burrow-brigade-v1',initial.save());$('load').click();
+ $('sound').click();const prior=sounds.length;
+ fire.onpointerdown(pointer(33));
+ assert.ok(sounds.length>prior,'instant activation makes one local sound');
+ assert.equal(fire.hasPointerCapture(33),false,'instant activation never enters a pointer hold');
+ assert.equal(readGame().captain.x,destination2);
+
+
+ $('map').value='0';$('new').click();
+ fire.onpointerdown(pointer(34));
+ assert.equal(fire.attrs['aria-pressed'],'true');
+ send('keydown','3');
+ fire.releasePointerCapture(34); // capture can end before the global pointer-up callback
+ win.get('pointerup')(pointer(34));
+ assert.equal(fire.attrs['aria-pressed'],'false');
+ assert.equal(readGame().phase,'aim','a weapon swap cancels the original charge');
+ const lowArc=new Game(42,0,'range');
+ lowArc.angle=5;lowArc.power=10;lowArc.wind=10;
+ lowArc.terrain.cells.fill(0);
+ for(let y=0;y<540;y+=2)for(let x=lowArc.captain.x+18;x<lowArc.captain.x+42;x+=2)
+  lowArc.terrain.cells[Math.floor(y/2)*480+Math.floor(x/2)]=1;
+ storage.set('burrow-brigade-v1',lowArc.save());$('load').click();
+ frame(now+=1);
+ assert.match($('turn').html,/Wind → 10/);
 });
